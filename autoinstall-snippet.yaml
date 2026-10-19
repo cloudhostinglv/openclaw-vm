@@ -1,4 +1,4 @@
-# autoinstall-snippet.yaml — drop-in for the client's Ubuntu 24.04 autoinstall.
+# autoinstall-snippet.yaml: drop-in for the client's Ubuntu 24.04 autoinstall.
 #
 # Brings up the pre-baked OpenClaw stack (agent + setup panel + Caddy/TLS) for ONE
 # client on first boot. This snippet does NOT run docker in-target; it only prepares the
@@ -28,8 +28,8 @@ autoinstall:
     - ca-certificates
 
   late-commands:
-    # All commands run inside the installed system via `curtin in-target`. NO docker here
-    # — the daemon/network aren't guaranteed during install. firstboot.sh does it.
+    # All commands run inside the installed system via `curtin in-target`. NO docker here:
+    # the daemon/network aren't guaranteed during install. firstboot.sh does it.
 
     # 1. Toolchain present even if `packages:` above was overridden.
     - ["curtin", "in-target", "--", "bash", "-c", "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git docker.io docker-compose-v2 ca-certificates"]
@@ -38,7 +38,7 @@ autoinstall:
     - ["curtin", "in-target", "--", "bash", "-c", "test -d /opt/openclaw-vm || git clone --depth 1 https://github.com/cloudhostinglv/openclaw-vm.git /opt/openclaw-vm"]
 
     # 3. Write the compose-level .env. ONLY the panel password + domain. The provider key,
-    #    bot token and owner id are NOT here — the client enters them in the panel, which
+    #    bot token and owner id are NOT here; the client enters them in the panel, which
     #    writes them into the agent's data-dir config and triggers the applier.
     #    PANEL_DOMAIN blank => firstboot derives it from the primary IPv4.
     - ["curtin", "in-target", "--", "bash", "-c", "umask 077 && printf 'PANEL_PASSWORD=%s\\nPANEL_DOMAIN=\\n' '{panel_password}' > /opt/openclaw-vm/.env"]

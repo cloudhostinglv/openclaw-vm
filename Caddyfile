@@ -1,4 +1,4 @@
-# Caddyfile — TLS front for the CloudHosting AI Panel on an OpenClaw VM.
+# Caddyfile: TLS front for the CloudHosting AI Panel on an OpenClaw VM.
 #
 # WHY this exists on an otherwise outbound-only appliance:
 #   OpenClaw's gateway is loopback-only and has NO web UI (the client uses it via a

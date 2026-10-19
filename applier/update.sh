@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# update.sh — host-side SOFTWARE UPDATER for a CloudHosting AI-appliance VM.
+# update.sh: host-side SOFTWARE UPDATER for a CloudHosting AI-appliance VM.
 #
 # The web panel (UNPRIVILEGED) can only `touch <data>/.update-request`. This script
 # runs ON THE HOST (systemd path unit cloudhosting-updater.path) and is the only
@@ -10,7 +10,7 @@
 #   docker compose up -d                # recreate with the new images
 #   stamp <data>/.deploy-version.json   # so the panel can show the deployed version
 #
-# This is GENERIC across products — config comes from /etc/cloudhosting-panel.env:
+# This is GENERIC across products; config comes from /etc/cloudhosting-panel.env:
 #   PRODUCT, COMPOSE_FILE, DATA_DIR, REPO_DIR (opt), COMPOSE_PROJECT_DIR (opt),
 #   UPDATE_BRANCH (opt, default main). Same file the applier reads. Idempotent.
 #
@@ -18,7 +18,7 @@
 # (firstboot calls this so the panel knows the current version immediately).
 #
 # NOTE: agent/product image PINS only move when we bump them in the VM repo and push
-# (deliberate pinning). So an update brings the VM to exactly what git says — never a
+# (deliberate pinning). So an update brings the VM to exactly what git says, never a
 # blind registry-latest. data/ and .env are gitignored, so reset --hard won't touch
 # the panel-written config or secrets.
 
@@ -73,7 +73,7 @@ git -C "${REPO_DIR}" fetch --all --quiet || die "git fetch failed."
 git -C "${REPO_DIR}" reset --hard "origin/${BRANCH}" || die "git reset failed."
 
 # Self-update the installed applier/updater scripts (their logic may have changed).
-# Atomic install means the currently-running shell keeps its old inode — safe. Units
+# Atomic install means the currently-running shell keeps its old inode (safe). Units
 # are re-copied best-effort (PathChanged paths are stable; a daemon-reload suffices).
 if [ -d "${REPO_DIR}/applier" ]; then
   install -d -m 0755 "${APPLIER_LIB}"

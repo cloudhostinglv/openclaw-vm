@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# firstboot.sh — one-shot first-real-boot provisioning for the OpenClaw per-client VM.
+# firstboot.sh: one-shot first-real-boot provisioning for the OpenClaw per-client VM.
 #
 # Runs ONCE via openclaw-firstboot.service (installed by the autoinstall snippet).
 # Idempotent; disables itself at the end. Brings up the full stack:

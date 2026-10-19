@@ -1,5 +1,5 @@
 {
-  "$comment": "OpenClaw config for a single-tenant per-client VM, backed by avots.ai. Strict JSON (no comments/trailing commas) so it parses everywhere. See README.md for the why behind every block. Pre-seeded at provision time into ~/.openclaw/openclaw.json. Secrets are NOT here: AVOTS_API_KEY and OPENCLAW_GATEWAY_TOKEN come from ~/.openclaw/.env via ${VAR} refs.",
+  "$comment": "Seed OpenClaw config for a single-tenant per-client VM, with avots.ai as the default provider. Strict JSON (no comments/trailing commas) so it parses everywhere. firstboot.sh copies it to ~/.openclaw/openclaw.json (host: data/openclaw.json) only if that file does not exist; the panel rewrites that file when settings are saved. Secrets are NOT here: AVOTS_API_KEY and OPENCLAW_GATEWAY_TOKEN come from ~/.openclaw/.env via ${VAR} refs.",
 
   "gateway": {
     "mode": "local",
@@ -40,14 +40,14 @@
   },
 
   "tools": {
-    "$comment": "Tool policy is defense-in-depth on TOP of the sandbox. profile 'coding' gives fs/runtime/web/etc; we DENY the highest-blast-radius tools globally, and lock untrusted/unknown senders down to read-only via toolsBySender['*'].",
+    "$comment": "Tool policy. profile 'coding' gives fs/runtime/web/etc; we DENY the highest-blast-radius tools globally, and lock untrusted/unknown senders down to read-only via toolsBySender['*'].",
     "profile": "coding",
     "deny": ["browser", "canvas"],
     "toolsBySender": {
       "*": ["exec", "process", "code_execution", "write", "edit", "apply_patch"]
     },
     "elevated": {
-      "$comment": "Elevated exec BYPASSES the sandbox. Keep it OFF. If a trusted owner truly needs it, enable per channel+identity here, never globally.",
+      "$comment": "Elevated exec stays OFF. If a trusted owner truly needs it, enable per channel+identity here, never globally.",
       "enabled": false
     },
     "loopDetection": {
@@ -71,7 +71,7 @@
         }
       },
       "sandbox": {
-        "$comment": "mode:off (owner decision 2026-08-08). OpenClaw 2026.6.1 sandboxing REQUIRES the docker CLI inside the gateway container, which this hardened VM deliberately does not have (no docker.sock = no host root). With mode:all EVERY tool call died with 'Sandbox mode requires Docker' - verified on a live VM. The single-tenant VM is the isolation boundary and the agent only answers its allowFrom owner. workspaceAccess:none still keeps tools out of the host workspace.",
+        "$comment": "mode:off. OpenClaw sandboxing needs the docker CLI inside the gateway container, which this VM deliberately does not provide (no docker.sock = no host root); with mode:all every tool call fails with 'Sandbox mode requires Docker'. The single-tenant VM is the isolation boundary and the agent only answers its allowFrom owner.",
         "mode": "off",
         "workspaceAccess": "none"
       }
@@ -79,7 +79,7 @@
   },
 
   "channels": {
-    "$comment": "Messaging is OUTBOUND-ONLY (long-polling); no inbound webhook/TLS. Enable exactly ONE channel per client and lock it to the owner's identity. Tokens come from .env. Example below is Telegram; replace with the client's chosen channel during onboarding. allowFrom MUST be set so the agent only answers the owner.",
+    "$comment": "Messaging is OUTBOUND-ONLY (long-polling); no inbound webhook. Lock every channel to the owner's identity. Tokens come from .env. Example below is Telegram; the panel replaces this block with the channels the owner sets up. allowFrom MUST be set so the agent only answers the owner.",
     "telegram": {
       "enabled": true,
       "botToken": "${TELEGRAM_BOT_TOKEN}",

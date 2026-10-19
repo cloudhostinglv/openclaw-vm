@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# apply.sh — host-side applier for the OpenClaw per-client VM (CloudHosting AI Panel).
+# apply.sh: host-side applier for the OpenClaw per-client VM (CloudHosting AI Panel).
 #
 # The web panel container is UNPRIVILEGED: it can only WRITE the shared data volume
 # and `touch <data>/.apply-request`. It cannot reach docker. This script runs ON THE
@@ -36,8 +36,8 @@ docker compose version >/dev/null 2>&1 || die "docker compose v2 required."
 
 PROJECT_DIR="${COMPOSE_PROJECT_DIR:-$(dirname "${COMPOSE_FILE}")}"
 
-# NOTE: approving a user who messaged the bot is NOT an applier action for OpenClaw —
-# access is the channel allowFrom (owner-lock) written by the panel into openclaw.json,
+# NOTE: approving a user who messaged the bot is NOT an applier action for OpenClaw.
+# Access is the channel allowFrom (owner-lock) written by the panel into openclaw.json,
 # so it reaches the applier as an ordinary config change -> plain restart.
 
 CFG="${DATA_DIR}/openclaw.json"

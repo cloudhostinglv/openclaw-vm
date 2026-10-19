@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# avots-smoke.sh — verify avots.ai OpenAI-compat endpoint is agent-ready (tool-calling).
+# 00-avots-smoke.sh: verify the avots.ai OpenAI-compatible endpoint is agent-ready (tool-calling).
 # Usage: AVOTS_API_KEY=av_mcp_... bash 00-avots-smoke.sh
 # Note: each run spends a little of the avots balance.
 set -uo pipefail

@@ -1,7 +1,8 @@
-# OpenClaw per-client single-tenant VM — turnkey stack.
-# Three internet-relevant pieces + a CLI sidecar:
+# OpenClaw per-client single-tenant VM: turnkey stack.
+# Three long-running services + a CLI sidecar:
 #   openclaw-gateway -> the AGENT. Talks OUT to messaging platforms (long-polling)
-#                       and OUT to avots.ai. Gateway HTTP API bound to LOOPBACK only.
+#                       and OUT to the AI provider (avots.ai in the seed config).
+#                       Gateway HTTP API bound to LOOPBACK only.
 #                       Reads ~/.openclaw/openclaw.json + .env (written by the panel).
 #   panel            -> CloudHosting setup panel (ghcr.io/cloudhostinglv/ai-panel,
 #                       PRODUCT=openclaw). Unprivileged; writes openclaw.json + .env
@@ -13,16 +14,17 @@
 #   openclaw-cli     -> on-demand CLI sidecar (doctor/onboard/models), shares the
 #                       gateway net namespace. Never auto-starts (profile: cli).
 #
-# NETWORK MODEL: the bare agent is outbound-only, but adding the setup panel means the
-# VM now accepts INBOUND 80 + 443/8443 (panel + ACME). The agent still publishes only
-# loopback; only Caddy is internet-facing.
+# NETWORK MODEL: the agent is outbound-only. Inbound traffic reaches Caddy only:
+# 8443 (panel) and 80 (ACME HTTP-01). The agent publishes only on loopback.
 #
 # State: the host ./data is bind-mounted as ~/.openclaw (gateway) and /data (panel).
 # The panel runs as uid 1000 (the image's node user) so the openclaw.json/.env it
 # writes are owned by, and readable by, the gateway. firstboot.sh enforces ownership.
 #
 # Hardening: no-new-privileges, NO docker.sock anywhere, dropped caps, resource + pid
-# limits, loopback-only agent publish. OpenClaw's tool sandbox is on in openclaw.json.
+# limits, loopback-only agent publish. OpenClaw's own tool sandbox is off in
+# openclaw.json (it would need docker inside the gateway, see the volumes note below);
+# the single-tenant VM is the isolation boundary.
 
 x-restart: &restart unless-stopped
 
@@ -34,15 +36,19 @@ x-logging: &logging
 
 services:
   openclaw-gateway:
-    # PIN — re-verify (doctor + live tool call) before baking the golden image.
-    # Latest STABLE on GHCR as of 2026-06-06 is 2026.6.1 (newer is only 2026.6.5-beta.1).
+    # PIN: when bumping, change tag + digest here, in the `openclaw` service below and
+    # in firstboot.sh (BROWSER_IMAGE), then check `doctor` and a live tool call.
+    # Existing browser VMs keep the image in /opt/openclaw-vm/.env (OPENCLAW_GATEWAY_IMAGE,
+    # written once by firstboot.sh; update.sh does not rewrite it), so a bump does not
+    # reach them unless that line is updated.
     # CVE-2026-25253 (auth-token theft -> 1-click RCE) was patched in 2026.1.29.
     # Pinned by the multi-arch index digest for immutability:
     #   ghcr.io/openclaw/openclaw:2026.6.1
     #   == sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5
     # Default = base image (no browser). On a VM with enough RAM, firstboot sets
     # OPENCLAW_GATEWAY_IMAGE to the '-browser' variant (Chromium+Playwright baked in)
-    # and copies openclaw.browser.json, turning on the owner-only browser tool.
+    # and copies openclaw.browser.json, turning on the owner-only browser tool. The
+    # openclaw.json the panel writes on each save denies browser, which turns it off again.
     #   base:    2026.6.1        == sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5
     #   browser: 2026.6.1-browser == sha256:c1cdafbb9630b7fc00b81455ede96bad8eb22abc8da1feff2e8389ced6652a16
     image: ${OPENCLAW_GATEWAY_IMAGE:-ghcr.io/openclaw/openclaw:2026.6.1@sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5}
@@ -77,9 +83,9 @@ services:
       - ./data:/home/node/.openclaw
       - ./data/workspace:/home/node/.openclaw/workspace
       - ./data/auth-profile-secrets:/home/node/.config/openclaw
-      ## Docker-backend sandbox would need docker.sock here. We DO NOT enable it:
-      ## that hands the agent host-root. The shipped openclaw.json uses the default
-      ## in-gateway sandbox (mode:all + workspaceAccess:none). See README.
+      ## OpenClaw's sandbox would need docker.sock here. We DO NOT mount it: that
+      ## hands the agent host-root. So the shipped openclaw.json sets sandbox mode:off
+      ## and the single-tenant VM is the isolation boundary. See README.
       # - /var/run/docker.sock:/var/run/docker.sock
     # Publish ONLY on loopback, ONLY the gateway API port. Off-box: unreachable.
     ports:
@@ -122,8 +128,8 @@ services:
       - openclaw-gateway
     environment:
       PRODUCT: "openclaw"
-      PANEL_PASSWORD: "${PANEL_PASSWORD}"      # REQUIRED; fails closed if empty (below)
-      PANEL_REQUIRE_AUTH: "1"                  # empty password => refuse to start
+      PANEL_PASSWORD: "${PANEL_PASSWORD}"      # REQUIRED; the panel refuses to start if empty
+      PANEL_REQUIRE_AUTH: "1"                  # not read by the current panel; it fails closed on its own
       PANEL_PORT: "8080"
       PANEL_DOMAIN: "${PANEL_DOMAIN}"          # public host; firstboot derives if blank
       OPENCLAW_DATA_DIR: "/data"               # panel writes openclaw.json/.env here (= gateway's ~/.openclaw)
@@ -169,7 +175,7 @@ services:
       - NET_BIND_SERVICE
     logging: *logging
 
-  # CLI sidecar. NOT long-running — invoke on demand, e.g.:
+  # CLI sidecar. NOT long-running; invoke on demand, e.g.:
   #   docker compose run --rm openclaw doctor
   #   docker compose run --rm openclaw models list
   openclaw:
@@ -206,8 +212,8 @@ services:
       - ALL
     logging: *logging
 
-# No docker.sock is mounted anywhere on purpose: OpenClaw is RCE-by-design. The VM is
-# the isolation boundary; docker control stays with the host-side applier only.
+# No docker.sock is mounted anywhere on purpose: the agent can run commands, so the VM
+# is the isolation boundary and docker control stays with the host-side applier only.
 
 networks:
   openclaw:
