@@ -26,15 +26,17 @@ autoinstall:
     - docker.io
     - docker-compose-v2
     - ca-certificates
+    - python3            # applier/normalize-config.py (preinstalled on Ubuntu Server anyway)
 
   late-commands:
     # All commands run inside the installed system via `curtin in-target`. NO docker here:
     # the daemon/network aren't guaranteed during install. firstboot.sh does it.
 
     # 1. Toolchain present even if `packages:` above was overridden.
-    - ["curtin", "in-target", "--", "bash", "-c", "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git docker.io docker-compose-v2 ca-certificates"]
+    - ["curtin", "in-target", "--", "bash", "-c", "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git docker.io docker-compose-v2 ca-certificates python3"]
 
-    # 2. Clone the appliance repo to /opt/openclaw-vm (image pinned inside docker-compose.yml).
+    # 2. Clone the appliance repo to /opt/openclaw-vm (main = the current release; image pins
+    #    are in docker-compose.yml and docker-compose.browser.yml, see VERSIONS.json).
     - ["curtin", "in-target", "--", "bash", "-c", "test -d /opt/openclaw-vm || git clone --depth 1 https://github.com/cloudhostinglv/openclaw-vm.git /opt/openclaw-vm"]
 
     # 3. Write the compose-level .env. ONLY the panel password + domain. The provider key,

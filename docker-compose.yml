@@ -12,7 +12,7 @@
 #   caddy            -> TLS terminator for ${PANEL_DOMAIN} on :8443 -> panel:8080. The
 #                       ONLY internet-facing inbound (plus :80 for ACME HTTP-01).
 #   openclaw-cli     -> on-demand CLI sidecar (doctor/onboard/models), shares the
-#                       gateway net namespace. Never auto-starts (profile: cli).
+#                       gateway net and PID namespaces. Never auto-starts (profile: cli).
 #
 # NETWORK MODEL: the agent is outbound-only. Inbound traffic reaches Caddy only:
 # 8443 (panel) and 80 (ACME HTTP-01). The agent publishes only on loopback.
@@ -25,6 +25,14 @@
 # limits, loopback-only agent publish. OpenClaw's own tool sandbox is off in
 # openclaw.json (it would need docker inside the gateway, see the volumes note below);
 # the single-tenant VM is the isolation boundary.
+#
+# IMAGE PINS (release 2026.12.1, see VERSIONS.json): every image is pinned by tag AND
+# digest, here and in docker-compose.browser.yml, never through .env. An update
+# (applier/update.sh) resets this checkout to the release in git and recreates the
+# containers, so a pin changed here is what every VM gets on its next update.
+# Browser VMs (OPENCLAW_VARIANT=browser in .env) add docker-compose.browser.yml, which
+# swaps in the '-browser' gateway image. The scripts pass both files; for manual
+# commands the managed COMPOSE_FILE line in .env lists them.
 
 x-restart: &restart unless-stopped
 
@@ -36,22 +44,14 @@ x-logging: &logging
 
 services:
   openclaw-gateway:
-    # PIN: when bumping, change tag + digest here, in the `openclaw` service below and
-    # in firstboot.sh (BROWSER_IMAGE), then check `doctor` and a live tool call.
-    # Existing browser VMs keep the image in /opt/openclaw-vm/.env (OPENCLAW_GATEWAY_IMAGE,
-    # written once by firstboot.sh; update.sh does not rewrite it), so a bump does not
-    # reach them unless that line is updated.
-    # CVE-2026-25253 (auth-token theft -> 1-click RCE) was patched in 2026.1.29.
-    # Pinned by the multi-arch index digest for immutability:
-    #   ghcr.io/openclaw/openclaw:2026.6.1
-    #   == sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5
-    # Default = base image (no browser). On a VM with enough RAM, firstboot sets
-    # OPENCLAW_GATEWAY_IMAGE to the '-browser' variant (Chromium+Playwright baked in)
-    # and copies openclaw.browser.json, turning on the owner-only browser tool. The
-    # openclaw.json the panel writes on each save denies browser, which turns it off again.
-    #   base:    2026.6.1        == sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5
-    #   browser: 2026.6.1-browser == sha256:c1cdafbb9630b7fc00b81455ede96bad8eb22abc8da1feff2e8389ced6652a16
-    image: ${OPENCLAW_GATEWAY_IMAGE:-ghcr.io/openclaw/openclaw:2026.6.1@sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5}
+    # PIN: OpenClaw 2026.12.10 (upstream stable, released 2026-12-12), multi-arch index
+    # digest. When bumping: change tag + digest here, in the `openclaw` CLI service below,
+    # in docker-compose.browser.yml (both services) and add a release to VERSIONS.json.
+    #   base:    2026.12.10         == sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
+    #   browser: 2026.12.10-browser == sha256:ef5b9c7f7fd52d93f7f72718cde5e51fb20b4c13cf8f2430380c6e367b30183d
+    # The image's ENTRYPOINT is `tini -s -- node /app/docker-entrypoint.mjs` (passes the
+    # command through), so `command:` below still runs dist/index.js.
+    image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
     container_name: openclaw-gateway
     restart: *restart
     init: true
@@ -78,6 +78,10 @@ services:
       OPENCLAW_CONFIG_DIR: /home/node/.openclaw
       OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
       OPENCLAW_DISABLE_BONJOUR: ${OPENCLAW_DISABLE_BONJOUR:-1}
+      # In-container listener is fixed; the host loopback port is the ports: line below.
+      OPENCLAW_GATEWAY_PORT: "18789"
+      # Belt and braces: telemetry is off by default and in openclaw.json too.
+      DO_NOT_TRACK: "1"
     volumes:
       # The SAME host ./data the panel writes (gateway sees it as ~/.openclaw).
       - ./data:/home/node/.openclaw
@@ -105,8 +109,8 @@ services:
       resources:
         limits:
           cpus: "2.0"
-          # base agent fits in 3g; firstboot raises this (OPENCLAW_GATEWAY_MEM) on
-          # browser-enabled VMs to leave headroom for Chromium.
+          # base agent idles at about 0.9 GiB (2026.12.10); docker-compose.browser.yml
+          # raises this to 5g for Chromium. OPENCLAW_GATEWAY_MEM in .env overrides both.
           memory: ${OPENCLAW_GATEWAY_MEM:-3g}
           pids: 1024
     mem_swappiness: 0
@@ -118,7 +122,9 @@ services:
   # + .env into the SHARED ./data and touches ./data/.apply-request; the HOST applier
   # restarts openclaw-gateway. Unprivileged, no docker.sock.
   panel:
-    image: ghcr.io/cloudhostinglv/ai-panel:latest
+    # PIN: ai-panel build of commit fb7395b (CI tag sha-<short>). Pinned like the agent so
+    # the panel changes only with a VM release; ':latest' would drift on its own.
+    image: ghcr.io/cloudhostinglv/ai-panel:sha-fb7395b@sha256:9df94c72c519b28de47fef96a00703aca6fa9daa53f508469e3385812c659d08
     container_name: openclaw-panel
     restart: *restart
     # Run as the gateway's uid (1000, the image node user) so the 0600 openclaw.json
@@ -135,6 +141,7 @@ services:
       OPENCLAW_DATA_DIR: "/data"               # panel writes openclaw.json/.env here (= gateway's ~/.openclaw)
       AVOTS_API_KEY: "${AVOTS_API_KEY:-}"      # turnkey: if set, panel auto-connects avots on startup
       HOME: "/data"                            # writable home for uid 1000 so OAuth client_id/token persist (/data/.config)
+      OPENCLAW_VARIANT: "base"                 # docker-compose.browser.yml sets "browser"
     volumes:
       # SAME host data dir the gateway mounts (gateway sees ~/.openclaw, panel /data).
       - ./data:/data
@@ -146,12 +153,20 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # /login is served without a session; the updater waits for this to be healthy.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/login').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     logging: *logging
 
   # TLS terminator + reverse proxy. The ONLY internet-facing service. Real Let's
   # Encrypt cert via HTTP-01 for ${PANEL_DOMAIN} on :8443 -> panel:8080.
   caddy:
-    image: caddy:2.8-alpine
+    # PIN: Caddy 2.11.9 (alpine), multi-arch index digest.
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: openclaw-caddy
     restart: *restart
     depends_on:
@@ -179,13 +194,16 @@ services:
   #   docker compose run --rm openclaw doctor
   #   docker compose run --rm openclaw models list
   openclaw:
-    image: ${OPENCLAW_GATEWAY_IMAGE:-ghcr.io/openclaw/openclaw:2026.6.1@sha256:b12f76a7947e4cdd328bf3ea1045d41a5494b33852c911e9bc4fdd03dde469d5}
+    image: ghcr.io/openclaw/openclaw:2026.12.10@sha256:83932ec7d86b351263a7670bc2bb15614afbbefcfde7d77dc8189e481ab73e22
     container_name: openclaw-cli
     profiles: ["cli"]
     network_mode: "service:openclaw-gateway"
+    # Since 2026.10 CLI state writes check the running gateway's lock holder, which needs
+    # its PID namespace (upstream compose does the same). No init here: the gateway's
+    # init is PID 1 in the shared namespace.
+    pid: "service:openclaw-gateway"
     depends_on:
       - openclaw-gateway
-    init: true
     stdin_open: true
     tty: true
     env_file:
@@ -200,6 +218,8 @@ services:
       OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
       OPENCLAW_CONFIG_DIR: /home/node/.openclaw
       OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+      OPENCLAW_GATEWAY_PORT: "18789"
+      DO_NOT_TRACK: "1"
       BROWSER: echo
     volumes:
       - ./data:/home/node/.openclaw

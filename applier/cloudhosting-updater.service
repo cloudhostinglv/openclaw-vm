@@ -1,6 +1,7 @@
 # Runs the host-side software updater when the panel signals an update request.
-# Triggered by cloudhosting-updater.path (oneshot: git-pulls the VM repo, pulls
-# images, recreates containers, re-stamps the deployed version, then exits). This
+# Triggered by cloudhosting-updater.path (oneshot: resets the VM repo to the release,
+# pulls images, recreates containers, checks health and rolls back on failure,
+# re-stamps the deployed version, then exits). This
 # service, NOT the web panel, holds docker + git access. GENERIC across products:
 # all per-VM config (PRODUCT, COMPOSE_FILE, DATA_DIR, REPO_DIR) comes from the
 # EnvironmentFile, so this unit is identical on every appliance.
@@ -15,8 +16,9 @@ Type=oneshot
 # Per-VM product + paths. update.sh also reads this file directly.
 EnvironmentFile=/etc/cloudhosting-panel.env
 ExecStart=/usr/local/lib/cloudhosting/update.sh
-# An update recreates containers + may take a minute (image pulls).
-TimeoutStartSec=900
+# Image pulls (the browser image is about 4.4 GB) + up to 5 min health wait + a
+# possible rollback.
+TimeoutStartSec=1800
 # Needs docker + git + the repo/compose/data dirs; no extra hardening that would
 # block git/docker (the applier counterpart is more locked down; this one writes
 # the repo checkout too).

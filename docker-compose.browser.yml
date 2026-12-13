@@ -1,0 +1,27 @@
+# docker-compose.browser.yml: added on top of docker-compose.yml on browser VMs.
+#
+# firstboot.sh sets OPENCLAW_VARIANT=browser in .env on VMs with at least BROWSER_MIN_MB
+# (default 6000) MB of RAM; the scripts then pass `-f docker-compose.yml -f
+# docker-compose.browser.yml`, and the managed COMPOSE_FILE line in .env does the same
+# for manual `docker compose` commands. The '-browser' image is the same OpenClaw
+# release with Chromium + Playwright baked in. The pin lives here (tracked), so an
+# update moves browser VMs together with base VMs.
+#
+# PIN: keep the version identical to docker-compose.yml.
+#   2026.12.10-browser == sha256:ef5b9c7f7fd52d93f7f72718cde5e51fb20b4c13cf8f2430380c6e367b30183d
+
+services:
+  openclaw-gateway:
+    image: ghcr.io/openclaw/openclaw:2026.12.10-browser@sha256:ef5b9c7f7fd52d93f7f72718cde5e51fb20b4c13cf8f2430380c6e367b30183d
+    deploy:
+      resources:
+        limits:
+          # about 1.35 GiB idle with Chromium started; headroom for pages
+          memory: ${OPENCLAW_GATEWAY_MEM:-5g}
+
+  panel:
+    environment:
+      OPENCLAW_VARIANT: "browser"
+
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:2026.12.10-browser@sha256:ef5b9c7f7fd52d93f7f72718cde5e51fb20b4c13cf8f2430380c6e367b30183d

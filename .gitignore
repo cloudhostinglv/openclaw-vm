@@ -13,3 +13,6 @@ database.sqlite
 .openclaw/
 dify-upstream/
 *.log
+# per-VM, never in git: pre-update snapshots (applier/update.sh) and local compose changes
+backups/
+docker-compose.override.yml

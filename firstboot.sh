@@ -6,13 +6,16 @@
 #   openclaw-gateway (agent) + panel (CloudHosting setup UI) + caddy (TLS for the panel).
 #
 # Steps:
-#   1. Ensure ./data (+ workspace, auth-profile-secrets) owned by the agent uid:gid.
-#   2. Seed openclaw.json into ./data if absent (the gateway reads ~/.openclaw/openclaw.json).
+#   0. RAM gate: OPENCLAW_VARIANT=browser|base into .env (+ the managed COMPOSE_FILE line).
+#   1. Ensure ./data (+ workspace, auth-profile-secrets) owned by the agent uid:gid, mode 0700.
+#   2. Seed openclaw.json into ./data if absent (the gateway reads ~/.openclaw/openclaw.json),
+#      then normalize it (applier/normalize-config.py, no-op on a fresh seed).
 #   3. Generate OPENCLAW_GATEWAY_TOKEN into ./data/.env if absent (openclaw.json refs it).
 #   4. Derive PANEL_DOMAIN from the primary IPv4 if blank.
-#   5. docker compose pull && up -d.
-#   6. Install + enable the host-side applier (systemd path+service).
-#   7. Disable this oneshot.
+#   5. docker compose pull && up -d (image pins: docker-compose.yml, plus
+#      docker-compose.browser.yml on browser VMs).
+#   6. Install + enable the host-side applier and updater (systemd path+service).
+#   7. Record the installed release (data/.deploy-version.json), disable this oneshot.
 #
 # Absolute paths (/opt/openclaw-vm) so this works regardless of cwd.
 
@@ -38,36 +41,44 @@ cd "${APP_DIR}" || die "missing ${APP_DIR}"
 OPENCLAW_UID="${OPENCLAW_UID:-1000}"   # the image's node user
 OPENCLAW_GID="${OPENCLAW_GID:-1000}"
 
+# .env may carry the managed COMPOSE_FILE list from an earlier run; the helpers expect
+# the base file here and add the others themselves.
+COMPOSE_FILE="${APP_DIR}/docker-compose.yml"
+
+# Shared helpers (env_get/env_set, variant, compose file list, config normalizer).
+PROJECT_DIR="${APP_DIR}"
+# shellcheck source=applier/common.sh
+. "${APPLIER_SRC}/common.sh"
+
 # --- 0. RAM gate: enable the browser tool only on VMs with headroom for Chromium ----
-# Big VM (>= BROWSER_MIN_MB total RAM) -> the '-browser' gateway image + openclaw.browser.json
-# (owner-only browser). Small VM -> untouched: base image, browser stays denied. The choice is
-# persisted in .env so it is stable across reboots and `docker compose` invocations by the applier.
+# Big VM (>= BROWSER_MIN_MB total RAM) -> OPENCLAW_VARIANT=browser: the scripts add
+# docker-compose.browser.yml (the '-browser' gateway image, 5g memory limit) and seed
+# openclaw.browser.json (owner-only browser). Small VM -> base image, browser denied.
+# Only the variant is stored in .env; the image pins stay in the tracked compose files,
+# so an update moves browser VMs too.
 BROWSER_MIN_MB="${BROWSER_MIN_MB:-6000}"
 MEM_MB="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
-BROWSER_IMAGE="ghcr.io/openclaw/openclaw:2026.6.1-browser@sha256:c1cdafbb9630b7fc00b81455ede96bad8eb22abc8da1feff2e8389ced6652a16"
 CONFIG_SRC="openclaw.json"
-if [ "${MEM_MB}" -ge "${BROWSER_MIN_MB}" ] && [ -f "${APP_DIR}/openclaw.browser.json" ]; then
+if [ -n "$(env_get OPENCLAW_VARIANT)" ]; then
+  log "OPENCLAW_VARIANT already set: $(oc_variant)"
+elif [ "${MEM_MB}" -ge "${BROWSER_MIN_MB}" ] && [ -f "${APP_DIR}/docker-compose.browser.yml" ]; then
   log "RAM ${MEM_MB} MB >= ${BROWSER_MIN_MB} MB: enabling owner-only browser tool"
-  CONFIG_SRC="openclaw.browser.json"
-  # Persist the image + memory override for compose (idempotent).
-  for kv in "OPENCLAW_GATEWAY_IMAGE=${BROWSER_IMAGE}" "OPENCLAW_GATEWAY_MEM=5g"; do
-    k="${kv%%=*}"
-    if grep -q "^${k}=" "${ENV_FILE}" 2>/dev/null; then
-      sed -i "s|^${k}=.*|${kv}|" "${ENV_FILE}"
-    else
-      printf '%s\n' "${kv}" >> "${ENV_FILE}"
-    fi
-  done
-  set -a && . "${ENV_FILE}" && set +a || true
+  env_set OPENCLAW_VARIANT browser
 else
-  log "RAM ${MEM_MB} MB < ${BROWSER_MIN_MB} MB (or no browser config): base image, browser disabled"
+  log "RAM ${MEM_MB} MB < ${BROWSER_MIN_MB} MB: base image, browser disabled"
+  env_set OPENCLAW_VARIANT base
 fi
+[ "$(oc_variant)" = browser ] && [ -f "${APP_DIR}/openclaw.browser.json" ] && CONFIG_SRC="openclaw.browser.json"
+# Also drops a legacy OPENCLAW_GATEWAY_IMAGE line and writes COMPOSE_FILE for manual use.
+oc_migrate_env
+chmod 0600 "${ENV_FILE}"
 
 # --- 1. Shared data dir + subdirs: owner = agent uid:gid (panel runs as it too) -----
 log "Ensuring ${DATA_DIR} (owner ${OPENCLAW_UID}:${OPENCLAW_GID})"
 mkdir -p "${DATA_DIR}/workspace" "${DATA_DIR}/auth-profile-secrets"
 chown -R "${OPENCLAW_UID}:${OPENCLAW_GID}" "${DATA_DIR}"
-chmod 0750 "${DATA_DIR}"
+# 0700: only uid 1000 (gateway + panel) and root; `openclaw security audit` flags wider modes.
+chmod 0700 "${DATA_DIR}"
 
 # --- 2. Seed openclaw.json the gateway reads (don't clobber an existing one) ---------
 if [ -f "${APP_DIR}/${CONFIG_SRC}" ] && [ ! -f "${DATA_DIR}/openclaw.json" ]; then
@@ -76,6 +87,7 @@ if [ -f "${APP_DIR}/${CONFIG_SRC}" ] && [ ! -f "${DATA_DIR}/openclaw.json" ]; th
   chown "${OPENCLAW_UID}:${OPENCLAW_GID}" "${DATA_DIR}/openclaw.json"
   chmod 0600 "${DATA_DIR}/openclaw.json"
 fi
+oc_normalize_config "${DATA_DIR}/openclaw.json"
 
 # --- 3. Generate the gateway token into ./data/.env if absent -----------------------
 # openclaw.json references ${OPENCLAW_GATEWAY_TOKEN}; OpenClaw resolves it from
@@ -109,10 +121,10 @@ else
 fi
 
 # --- 5. Pull + start the stack ------------------------------------------------------
-log "docker compose pull"
-docker compose -f "${COMPOSE_FILE}" pull
+log "docker compose pull ($(oc_compose_files))"
+oc_compose pull
 log "docker compose up -d"
-docker compose -f "${COMPOSE_FILE}" up -d
+oc_compose up -d
 
 # --- 6. Install the host-side applier + software updater -----------------------------
 log "Installing applier + updater units"
@@ -136,7 +148,8 @@ systemctl daemon-reload
 systemctl enable --now cloudhosting-applier.path
 systemctl enable --now cloudhosting-updater.path
 log "Applier watching ${DATA_DIR}/.apply-request; updater watching ${DATA_DIR}/.update-request"
-# Record the deployed version so the panel shows current -> latest right away.
+# Record the installed release (VERSIONS.json "current" + running image refs) so the
+# panel shows it right away.
 "${APPLIER_LIB}/update.sh" --stamp-only || log "WARN: initial version stamp failed"
 
 # --- 7. Disable this oneshot --------------------------------------------------------

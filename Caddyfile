@@ -13,7 +13,6 @@
 #
 # PANEL_DOMAIN is injected from the environment (compose passes it through). On first
 # boot firstboot.sh derives it from the primary IPv4 if it was left blank.
-
 {
 	email admin@cloudhosting.lv
 	# Uncomment to use the LE staging endpoint while testing (avoids rate limits):
